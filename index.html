@@ -409,7 +409,6 @@
 
         window.addEventListener('DOMContentLoaded', () => {
             history.replaceState({ tab: 'attendance' }, '', '#attendance');
-            loadBranding();
         });
 
         window.addEventListener('popstate', (event) => {
@@ -570,18 +569,6 @@
                 previousMsgCount = count;
             });
         };
-
-        // --- BRANDING SYNC ---
-        async function loadBranding() {
-            try {
-                const docSnap = await getDoc(doc(firestore, "settings", "system"));
-                if (docSnap.exists() && docSnap.data().logo) {
-                    const loginLogo = document.getElementById("portalLogoLogin"); if (loginLogo) loginLogo.src = docSnap.data().logo;
-                    const mainLogo = document.getElementById("portalLogoMain"); if (mainLogo) mainLogo.src = docSnap.data().logo;
-                    const favicon = document.getElementById("app-favicon"); if (favicon) favicon.href = docSnap.data().logo;
-                }
-            } catch (e) {}
-        }
 
         if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(()=>{}); }); }
     </script>
