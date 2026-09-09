@@ -289,15 +289,21 @@
         const getGPSLocation = () => {
             return new Promise((resolve) => {
                 if (!navigator.geolocation) {
-                    resolve({ error: "Geolocation not supported by browser" });
+                    resolve({ error: "Geolocation not supported by browser." });
                     return;
                 }
                 navigator.geolocation.getCurrentPosition(
                     (position) => {
                         resolve({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy });
                     },
-                    (error) => { resolve({ error: error.message }); },
-                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                    (error) => { 
+                        let errorMsg = "Location access denied or unavailable.";
+                        if (error.code === 1) errorMsg = "GPS Permission Denied by Guard.";
+                        if (error.code === 2) errorMsg = "GPS Signal Lost/Unavailable.";
+                        if (error.code === 3) errorMsg = "GPS Time out expired. Try stepping outside.";
+                        resolve({ error: errorMsg }); 
+                    },
+                    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
                 );
             });
         };
