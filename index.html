@@ -57,10 +57,17 @@
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
         .msg-list { max-height: 350px; overflow-y: auto; text-align: left; }
-        .msg-card { background: var(--light-gray); border-left: 5px solid var(--accent-gold); padding: 12px; margin-bottom: 8px; border-radius: 6px; cursor: pointer;}
-        
+        .msg-card { background: var(--light-gray); border-left: 5px solid var(--accent-gold); padding: 12px; margin-bottom: 8px; border-radius: 6px; cursor: pointer; }
+        .log-card-incident { border-left-color: var(--danger-red); }
+        .log-card-observation { border-left-color: var(--primary-bg); }
+
+        .log-section-title { text-align: left; font-size: 0.85rem; font-weight: bold; color: var(--primary-bg); text-transform: uppercase; letter-spacing: 0.5px; margin: 16px 0 8px 0; padding-top: 12px; border-top: 2px solid #E2E8F0; display: flex; justify-content: space-between; align-items: center; }
+        .log-status-pill { display: inline-block; font-size: 0.7rem; font-weight: bold; padding: 2px 7px; border-radius: 10px; background: #E2E8F0; color: var(--primary-bg); margin-left: 6px; vertical-align: middle; }
+        .log-preview-text { font-size: 0.85rem; color: #4A5568; margin: 4px 0 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
         #msg-reader { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #ffffff; z-index: 200; padding: 20px; box-sizing: border-box; text-align: left; overflow-y: auto; }
         .reader-close { background: #E2E8F0; color: var(--primary-bg); border: none; padding: 12px 20px; border-radius: 8px; font-weight: bold; margin-bottom: 15px; cursor: pointer; }
+        #read-photo { display: none; width: 100%; border-radius: 8px; margin-top: 14px; border: 1px solid #E2E8F0; }
         .status-msg { font-weight: bold; margin-top: 10px; min-height: 24px; font-size: 0.9rem; transition: opacity 0.3s;}
         
         #ios-install-banner { display: none; background-color: var(--accent-gold); color: var(--primary-bg); padding: 10px; border-radius: 8px; margin-bottom: 15px; font-size: 0.85rem; font-weight: bold; }
@@ -140,6 +147,11 @@
             <textarea id="obsDesc" rows="3" placeholder="Observation details..."></textarea>
             <button class="btn btn-obs" onclick="logObservation()">SUBMIT</button>
             <div id="status-observation" class="status-msg"></div>
+
+            <div class="log-section-title">
+                <span><i class="fa-solid fa-clock-rotate-left"></i> Recent Observations</span>
+            </div>
+            <div id="obs-list-container" class="msg-list"></div>
         </div>
 
         <div id="section-incident" class="form-section">
@@ -154,6 +166,11 @@
             <textarea id="incDesc" rows="3" placeholder="Describe incident..."></textarea>
             <button class="btn btn-inc" onclick="logIncidentGuard()">ALERT INCIDENT</button>
             <div id="status-incident" class="status-msg"></div>
+
+            <div class="log-section-title">
+                <span><i class="fa-solid fa-clock-rotate-left"></i> Recent Incidents</span>
+            </div>
+            <div id="inc-list-container" class="msg-list"></div>
         </div>
 
         <div id="section-broadcast" class="form-section">
@@ -175,15 +192,17 @@
 
         <div id="msg-reader">
             <button class="reader-close" onclick="closeMessage()">Back</button>
-            <h3 id="read-subject"></h3>
-            <p id="read-date" style="font-size: 0.8rem; color: #718096; border-bottom: 1px solid #E2E8F0; padding-bottom: 10px;"></p>
+            <h3 id="read-subject" style="margin: 0 0 6px 0; color: var(--primary-bg);"></h3>
+            <p id="read-meta" style="font-size: 0.85rem; color: #4A5568; margin: 0 0 4px 0; font-weight: bold;"></p>
+            <p id="read-date" style="font-size: 0.8rem; color: #718096; border-bottom: 1px solid #E2E8F0; padding-bottom: 10px; margin-top: 0;"></p>
             <div id="read-body" style="color: #333; line-height: 1.5; white-space: pre-wrap;"></div>
+            <img id="read-photo" alt="Logged Evidence Photo">
         </div>
     </div>
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, getDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, onSnapshot, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
         import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
@@ -200,6 +219,15 @@
         const firestore = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
         const auth = getAuth(app);
         const messaging = getMessaging(app);
+
+        // --- SERVICE WORKER REGISTRATION (SHARED WITH FCM) ---
+        let swRegistrationPromise = null;
+        if ('serviceWorker' in navigator) {
+            swRegistrationPromise = navigator.serviceWorker.register('./sw.js').catch((err) => {
+                console.error("Service Worker registration failed:", err);
+                return null;
+            });
+        }
 
         // --- IOS INSTALL PROMPT LOGIC ---
         const isIos = () => /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
@@ -223,9 +251,18 @@
             try {
                 const permission = await Notification.requestPermission();
                 if (permission === 'granted') {
-                    const currentToken = await getToken(messaging, { 
-                        vapidKey: 'BEgBp9n2Se36K02RbIZjRyhEsBgDHI_fGQbvGhHcKWb2fK_l-yzWsahFaeEnJGrFl3OqpaG-qKTSccLlt2ok3C0' 
-                    });
+                    const swReg = swRegistrationPromise
+                        ? await swRegistrationPromise
+                        : (navigator.serviceWorker ? await navigator.serviceWorker.ready : null);
+
+                    const tokenOptions = {
+                        vapidKey: 'BEgBp9n2Se36K02RbIZjRyhEsBgDHI_fGQbvGhHcKWb2fK_l-yzWsahFaeEnJGrFl3OqpaG-qKTSccLlt2ok3C0'
+                    };
+                    if (swReg) {
+                        tokenOptions.serviceWorkerRegistration = swReg;
+                    }
+
+                    const currentToken = await getToken(messaging, tokenOptions);
 
                     if (currentToken) {
                         document.getElementById('enable-notifications-btn').style.display = "none";
@@ -247,6 +284,7 @@
                     statusDiv.innerText = "Permission denied.";
                 }
             } catch (error) {
+                console.error("Notification setup error:", error);
                 statusDiv.style.color = "var(--danger-red)";
                 statusDiv.innerText = "Error enabling notifications.";
             }
@@ -259,9 +297,9 @@
             window.unlockAudio(); 
             if ("vibrate" in navigator) navigator.vibrate([1000, 500, 1000, 500, 1000, 500]);
             
-            if ("Notification" in window && Notification.permission === "granted") {
+            if ("Notification" in window && Notification.permission === "granted" && payload?.notification) {
                 new Notification(payload.notification.title || "DKB Anchor Alert", {
-                    body: payload.notification.body,
+                    body: payload.notification.body || "",
                     icon: "logo.png"
                 });
             }
@@ -308,8 +346,31 @@
             });
         };
 
+        // --- WRITE ERROR HANDLER ---
+        const handleWriteError = (statusId, error, offlineFallbackMsg) => {
+            console.error("Firestore write failed:", error);
+            const statusDiv = document.getElementById(statusId);
+            statusDiv.style.opacity = 1;
+
+            if (!navigator.onLine || error?.code === 'unavailable') {
+                window.resetPortal(statusId, offlineFallbackMsg);
+                return;
+            }
+
+            statusDiv.style.color = "var(--danger-red)";
+            if (error?.code === 'permission-denied') {
+                statusDiv.innerText = "Error: Permission denied. Contact HQ/Admin.";
+            } else if (error?.code === 'unauthenticated') {
+                statusDiv.innerText = "Error: Session expired. Please log in again.";
+            } else {
+                statusDiv.innerText = `Error: Submission failed (${error?.code || 'unknown error'}). Please try again.`;
+            }
+        };
+
         // --- AUTHENTICATION ENGINE ---
         let messageUnsubscribe = null;
+        let obsUnsubscribe = null;
+        let incUnsubscribe = null;
 
         window.loginGuard = async () => {
             const email = document.getElementById('loginEmail').value.trim();
@@ -335,7 +396,9 @@
                     const input = document.getElementById(id);
                     if(input) { input.readOnly = false; input.style.backgroundColor = ""; input.style.color = ""; }
                 });
-                window.loadMessages(); 
+                window.loadMessages();
+                window.loadObservations(user.uid);
+                window.loadIncidents(user.uid);
             } else {
                 document.getElementById('login-screen').style.display = 'block';
                 document.getElementById('main-portal').style.display = 'none';
@@ -343,6 +406,8 @@
                 document.getElementById('loginStatus').innerText = '';
                 
                 if (messageUnsubscribe) { messageUnsubscribe(); messageUnsubscribe = null; }
+                if (obsUnsubscribe) { obsUnsubscribe(); obsUnsubscribe = null; }
+                if (incUnsubscribe) { incUnsubscribe(); incUnsubscribe = null; }
             }
         });
 
@@ -397,10 +462,12 @@
             canvas.width = 320; canvas.height = 240; const ctx = canvas.getContext('2d');
             if (currentFacingMode === "user") { ctx.translate(320, 0); ctx.scale(-1, 1); }
             ctx.drawImage(video, 0, 0, 320, 240);
-            document.getElementById('photo-data').value = canvas.toDataURL('image/jpeg', 0.6);
-            document.getElementById('photo-preview').src = document.getElementById('photo-data').value;
-            document.getElementById('photo-preview').style.display = "block";
-            document.getElementById('photo-preview').style.transform = (currentFacingMode === "user") ? "scaleX(-1)" : "scaleX(1)";
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+            document.getElementById('photo-data').value = dataUrl;
+            const preview = document.getElementById('photo-preview');
+            preview.src = dataUrl;
+            preview.style.display = "block";
+            preview.style.transform = "none";
             
             if (stream) stream.getTracks().forEach(t => t.stop()); 
             video.srcObject = null; video.style.display = "none";
@@ -419,7 +486,8 @@
 
         window.addEventListener('popstate', (event) => {
             if (event.state) {
-                if (event.state.view === 'message') { window.openMessage(event.state.id, true); } 
+                if (event.state.view === 'message') { window.openMessage(event.state.id, true); }
+                else if (event.state.view === 'log') { window.openLogDetail(event.state.type, event.state.id, true); }
                 else if (event.state.tab) { document.getElementById('msg-reader').style.display = 'none'; window.switchTab(event.state.tab, true); }
             } else { document.getElementById('msg-reader').style.display = 'none'; window.switchTab('attendance', true); }
         });
@@ -443,11 +511,44 @@
 
         window.openMessage = (id, fromHistory = false) => {
             const m = cached[id]; if(!m) return;
-            document.getElementById('read-subject').innerText = m.subject;
-            document.getElementById('read-date').innerText = new Date(m.timestamp).toLocaleString();
-            document.getElementById('read-body').innerText = m.body;
+            document.getElementById('read-subject').innerText = m.subject || "(No Subject)";
+            document.getElementById('read-meta').innerText = `From: ${m.sender || "Admin"}`;
+            document.getElementById('read-date').innerText = m.timestamp ? new Date(m.timestamp).toLocaleString() : "";
+            document.getElementById('read-body').innerText = m.body || "";
+            const photoEl = document.getElementById('read-photo');
+            photoEl.style.display = 'none';
+            photoEl.src = '';
+
             document.getElementById('msg-reader').style.display = 'block'; window.silenceAlarm();
             if (!fromHistory) history.pushState({ view: 'message', id: id }, '', '#msg-' + id);
+        };
+
+        window.openLogDetail = (type, id, fromHistory = false) => {
+            const item = type === 'observation' ? cachedObservations[id] : cachedIncidents[id];
+            if (!item) return;
+
+            if (type === 'observation') {
+                document.getElementById('read-subject').innerText = `Observation: ${item.site || "Unknown Site"}`;
+                document.getElementById('read-meta').innerText = `Guard: ${item.observer || "N/A"} | Status: ${item.status || "Pending"}`;
+            } else {
+                document.getElementById('read-subject').innerText = `Incident (${item.category || "Alert"}): ${item.location || "Unknown Site"}`;
+                document.getElementById('read-meta').innerText = `Reporter: ${item.reporter || "N/A"} | Status: ${item.status || "Pending"}`;
+            }
+
+            document.getElementById('read-date').innerText = item.timestamp ? new Date(item.timestamp).toLocaleString() : (item.date || "");
+            document.getElementById('read-body').innerText = item.description || "";
+
+            const photoEl = document.getElementById('read-photo');
+            if (item.photo) {
+                photoEl.src = item.photo;
+                photoEl.style.display = 'block';
+            } else {
+                photoEl.style.display = 'none';
+                photoEl.src = '';
+            }
+
+            document.getElementById('msg-reader').style.display = 'block';
+            if (!fromHistory) history.pushState({ view: 'log', type, id }, '', `#${type}-${id}`);
         };
 
         window.closeMessage = () => { history.back(); };
@@ -477,16 +578,20 @@
                     [type === 'in' ? 'gpsIn' : 'gpsOut']: location.error ? location.error : location
                 }, { merge: true });
                 window.resetPortal('status-attendance', `Success: Clocked ${type.toUpperCase()} at ${timeStr}`);
-            } catch (error) { window.resetPortal('status-attendance', `Saved Offline: Clocked ${type.toUpperCase()} at ${timeStr}`); }
+            } catch (error) {
+                handleWriteError('status-attendance', error, `Saved Offline: Clocked ${type.toUpperCase()} at ${timeStr}`);
+            }
         };
 
         window.logObservation = async () => {
             const statusDiv = document.getElementById('status-observation'); statusDiv.style.opacity = 1;
+            const user = auth.currentUser;
             const guardId = document.getElementById('obsGuardId').value.trim().toUpperCase();
             const site = document.getElementById('obsSite').value.trim();
             const desc = document.getElementById('obsDesc').value.trim();
             const photo = document.getElementById('photo-data').value || null;
 
+            if (!user) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Not logged in."; return; }
             if (!guardId) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Please enter your Staff ID."; return; }
             if (!site || !desc) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Please fill in all text fields."; return; }
 
@@ -495,21 +600,33 @@
             
             try {
                 await setDoc(doc(firestore, "observations", id), {
-                    id, site, observer: guardId, description: desc, photo,
-                    status: "Pending Review", timestamp: Date.now(), date: new Date().toISOString()
+                    id,
+                    site,
+                    observer: guardId,
+                    description: desc,
+                    photo,
+                    locationUid: user.uid,
+                    locationEmail: user.email || "",
+                    status: "Pending Review",
+                    timestamp: Date.now(),
+                    date: new Date().toISOString()
                 });
                 window.resetPortal('status-observation', "Observation Uploaded Successfully.");
-            } catch (error) { window.resetPortal('status-observation', "Saved Offline: Observation Logged."); }
+            } catch (error) {
+                handleWriteError('status-observation', error, "Saved Offline: Observation Logged.");
+            }
         };
 
         window.logIncidentGuard = async () => {
             const statusDiv = document.getElementById('status-incident'); statusDiv.style.opacity = 1;
+            const user = auth.currentUser;
             const guardId = document.getElementById('incGuardId').value.trim().toUpperCase();
             const locationName = document.getElementById('incLocation').value.trim();
             const category = document.getElementById('incCategory').value;
             const desc = document.getElementById('incDesc').value.trim();
             const photo = document.getElementById('photo-data').value || null;
 
+            if (!user) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Not logged in."; return; }
             if (!guardId) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Please enter your Staff ID."; return; }
             if (!locationName || !category || !desc) { statusDiv.style.color = "var(--danger-red)"; statusDiv.innerText = "Error: Please fill out all incident details."; return; }
 
@@ -519,11 +636,23 @@
             
             try {
                 await setDoc(doc(firestore, "incidents", id), {
-                    id, location: locationName, category, reporter: guardId, description: desc, photo,
-                    gpsData: gpsData.error ? gpsData.error : gpsData, status: "Pending", timestamp: Date.now(), date: new Date().toISOString()
+                    id,
+                    location: locationName,
+                    category,
+                    reporter: guardId,
+                    description: desc,
+                    photo,
+                    gpsData: gpsData.error ? gpsData.error : gpsData,
+                    locationUid: user.uid,
+                    locationEmail: user.email || "",
+                    status: "Pending",
+                    timestamp: Date.now(),
+                    date: new Date().toISOString()
                 });
                 window.resetPortal('status-incident', "CRITICAL ALERT SENT TO HQ.");
-            } catch (error) { window.resetPortal('status-incident', "Saved Offline: Will alert HQ when signal returns."); }
+            } catch (error) {
+                handleWriteError('status-incident', error, "Saved Offline: Will alert HQ when signal returns.");
+            }
         };
 
         window.sendBroadcast = async () => {
@@ -544,39 +673,179 @@
                     id, sender, recipient, subject, body, timestamp: Date.now(), date: new Date().toISOString()
                 });
                 window.resetPortal('status-broadcast', "Broadcast Sent Successfully.");
-            } catch (error) { window.resetPortal('status-broadcast', "Saved Offline: Will send when signal returns."); }
+            } catch (error) {
+                handleWriteError('status-broadcast', error, "Saved Offline: Will send when signal returns.");
+            }
+        };
+
+        // --- OBSERVATION & INCIDENT LISTENERS (LOCATION-FILTERED) ---
+        let cachedObservations = {};
+        let cachedIncidents = {};
+
+        const renderLogCard = (container, type, id, titleText, statusText, metaText, previewText) => {
+            const card = document.createElement("div");
+            card.className = `msg-card ${type === 'incident' ? 'log-card-incident' : 'log-card-observation'}`;
+            card.addEventListener("click", () => window.openLogDetail(type, id));
+
+            const header = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = titleText;
+            const pill = document.createElement("span");
+            pill.className = "log-status-pill";
+            pill.textContent = statusText;
+            header.append(title, pill);
+
+            const meta = document.createElement("small");
+            meta.style.color = "#666";
+            meta.textContent = metaText;
+
+            const preview = document.createElement("p");
+            preview.className = "log-preview-text";
+            preview.textContent = previewText;
+
+            card.append(header, meta, preview);
+            container.appendChild(card);
+        };
+
+        window.loadObservations = (locationUid) => {
+            if (obsUnsubscribe || !locationUid) return;
+            obsUnsubscribe = onSnapshot(
+                query(
+                    collection(firestore, "observations"),
+                    where("locationUid", "==", locationUid),
+                    orderBy("timestamp", "desc"),
+                    limit(30)
+                ),
+                (snap) => {
+                    const container = document.getElementById("obs-list-container");
+                    container.textContent = "";
+                    cachedObservations = {};
+
+                    if (snap.empty) {
+                        container.textContent = "No observations logged for this location yet.";
+                        return;
+                    }
+
+                    snap.forEach(d => {
+                        const o = d.data();
+                        cachedObservations[d.id] = o;
+                        const timeLabel = o.timestamp ? new Date(o.timestamp).toLocaleString() : "";
+                        renderLogCard(
+                            container,
+                            "observation",
+                            d.id,
+                            o.site || "Unknown Site",
+                            o.status || "Pending Review",
+                            `${o.observer || "Guard"} • ${timeLabel}`,
+                            o.description || ""
+                        );
+                    });
+                },
+                (error) => {
+                    console.error("Observation listener error:", error);
+                    document.getElementById("obs-list-container").textContent = "Unable to load observations. Check permissions or index.";
+                }
+            );
+        };
+
+        window.loadIncidents = (locationUid) => {
+            if (incUnsubscribe || !locationUid) return;
+            incUnsubscribe = onSnapshot(
+                query(
+                    collection(firestore, "incidents"),
+                    where("locationUid", "==", locationUid),
+                    orderBy("timestamp", "desc"),
+                    limit(30)
+                ),
+                (snap) => {
+                    const container = document.getElementById("inc-list-container");
+                    container.textContent = "";
+                    cachedIncidents = {};
+
+                    if (snap.empty) {
+                        container.textContent = "No incidents logged for this location yet.";
+                        return;
+                    }
+
+                    snap.forEach(d => {
+                        const inc = d.data();
+                        cachedIncidents[d.id] = inc;
+                        const timeLabel = inc.timestamp ? new Date(inc.timestamp).toLocaleString() : "";
+                        renderLogCard(
+                            container,
+                            "incident",
+                            d.id,
+                            `${inc.category || "Incident"} - ${inc.location || "Unknown Site"}`,
+                            inc.status || "Pending",
+                            `${inc.reporter || "Guard"} • ${timeLabel}`,
+                            inc.description || ""
+                        );
+                    });
+                },
+                (error) => {
+                    console.error("Incident listener error:", error);
+                    document.getElementById("inc-list-container").textContent = "Unable to load incidents. Check permissions or index.";
+                }
+            );
         };
 
         // --- MESSAGE LISTENER ---
         let cached = {};
         window.loadMessages = () => {
             if (messageUnsubscribe) return;
-            messageUnsubscribe = onSnapshot(query(collection(firestore, "messages"), orderBy("timestamp", "desc")), (snap) => {
-                const container = document.getElementById("msg-list-container"); container.innerHTML = "";
-                let count = 0;
-                snap.forEach(d => {
-                    const m = d.data();
-                    if(m.recipient.includes("Guards") || m.recipient.includes("Employees") || m.recipient === "All Guards") {
-                        count++; cached[d.id] = m;
-                        container.innerHTML += `<div class="msg-card" onclick="openMessage('${d.id}')"><strong>${m.subject}</strong><br><small style="color:#666;">From: ${m.sender || 'Admin'}</small></div>`;
-                    }
-                });
-                if(previousMsgCount !== -1 && count > previousMsgCount) {
-                    unreadBadgeCount += (count - previousMsgCount);
-                    document.getElementById('guardMsgBadge').innerText = unreadBadgeCount;
-                    document.getElementById('guardMsgBadge').style.display = 'block';
-                    document.getElementById('stop-alarm-btn').style.display = 'flex';
-                    
-                    siren.play().catch(e => {});
-                    if ("vibrate" in navigator) navigator.vibrate([1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000, 500]);
-                    if(alarmTimer) clearTimeout(alarmTimer);
-                    alarmTimer = setTimeout(window.silenceAlarm, 10000);
-                }
-                previousMsgCount = count;
-            });
-        };
+            messageUnsubscribe = onSnapshot(
+                query(collection(firestore, "messages"), orderBy("timestamp", "desc")),
+                (snap) => {
+                    const container = document.getElementById("msg-list-container");
+                    container.textContent = "";
+                    cached = {};
+                    let count = 0;
 
-        if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(()=>{}); }); }
+                    snap.forEach(d => {
+                        const m = d.data();
+                        const recipient = typeof m.recipient === "string" ? m.recipient : "";
+                        if (recipient.includes("Guards") || recipient.includes("Employees") || recipient === "All Guards") {
+                            count++;
+                            cached[d.id] = m;
+
+                            const card = document.createElement("div");
+                            card.className = "msg-card";
+                            card.addEventListener("click", () => window.openMessage(d.id));
+
+                            const title = document.createElement("strong");
+                            title.textContent = m.subject || "(No Subject)";
+
+                            const br = document.createElement("br");
+
+                            const meta = document.createElement("small");
+                            meta.style.color = "#666";
+                            meta.textContent = `From: ${m.sender || "Admin"}`;
+
+                            card.append(title, br, meta);
+                            container.appendChild(card);
+                        }
+                    });
+
+                    if (previousMsgCount !== -1 && count > previousMsgCount) {
+                        unreadBadgeCount += (count - previousMsgCount);
+                        document.getElementById('guardMsgBadge').innerText = unreadBadgeCount;
+                        document.getElementById('guardMsgBadge').style.display = 'block';
+                        document.getElementById('stop-alarm-btn').style.display = 'flex';
+                        
+                        siren.play().catch(e => {});
+                        if ("vibrate" in navigator) navigator.vibrate([1000, 500, 1000, 500, 1000, 500, 1000, 500, 1000, 500]);
+                        if (alarmTimer) clearTimeout(alarmTimer);
+                        alarmTimer = setTimeout(window.silenceAlarm, 10000);
+                    }
+                    previousMsgCount = count;
+                },
+                (error) => {
+                    console.error("Message listener error:", error);
+                    const container = document.getElementById("msg-list-container");
+                    container.textContent = "Unable to load messages. Please check your connection or permissions.";
+                }
+            );
+        };
     </script>
 </body>
 </html>
