@@ -57,7 +57,25 @@
         .form-section.active { display: block; }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
-        .msg-list { max-height: 350px; overflow-y: auto; text-align: left; }
+        .msg-list {
+            max-height: 350px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            text-align: left;
+            padding: 6px;
+            border: 1px solid #E2E8F0;
+            border-radius: 8px;
+            background: #FAFBFD;
+        }
+        #obs-list-container,
+        #inc-list-container {
+            max-height: 240px;
+        }
+        .msg-list::-webkit-scrollbar { width: 6px; }
+        .msg-list::-webkit-scrollbar-track { background: #EDF2F7; border-radius: 4px; }
+        .msg-list::-webkit-scrollbar-thumb { background: var(--accent-gold); border-radius: 4px; }
+
         .msg-card { background: var(--light-gray); border-left: 5px solid var(--accent-gold); padding: 12px; margin-bottom: 8px; border-radius: 6px; cursor: pointer; }
         .log-card-incident { border-left-color: var(--danger-red); }
         .log-card-observation { border-left-color: var(--primary-bg); }
@@ -83,7 +101,13 @@
         
         <div style="margin-top: 20px;">
             <input type="email" id="loginEmail" placeholder="Location Email Address">
-            <input type="password" id="loginPass" placeholder="Location Password">
+            <div style="position: relative; width: 100%;">
+                <input type="password" id="loginPass" placeholder="Location Password" style="padding-right: 42px;">
+                <button type="button" onclick="toggleLoginPass()" aria-label="Toggle password visibility"
+                    style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #718096; cursor: pointer; font-size: 1.1rem; padding: 4px;">
+                    <i id="loginPassEye" class="fa-solid fa-eye"></i>
+                </button>
+            </div>
             <button class="btn btn-obs" onclick="loginGuard()" style="margin-top: 15px;"><i class="fa-solid fa-lock"></i> SECURE LOGIN</button>
             <div id="loginStatus" class="status-msg" style="color: var(--danger-red);"></div>
         </div>
@@ -462,6 +486,15 @@
         let obsUnsubscribe = null;
         let incUnsubscribe = null;
 
+        window.toggleLoginPass = () => {
+            const passInput = document.getElementById('loginPass');
+            const eyeIcon = document.getElementById('loginPassEye');
+            const isHidden = passInput.type === 'password';
+            passInput.type = isHidden ? 'text' : 'password';
+            eyeIcon.classList.toggle('fa-eye', !isHidden);
+            eyeIcon.classList.toggle('fa-eye-slash', isHidden);
+        };
+
         window.loginGuard = async () => {
             const email = document.getElementById('loginEmail').value.trim();
             const pass = document.getElementById('loginPass').value;
@@ -494,7 +527,10 @@
             } else {
                 document.getElementById('login-screen').style.display = 'block';
                 document.getElementById('main-portal').style.display = 'none';
-                document.getElementById('loginPass').value = ''; 
+                const passInput = document.getElementById('loginPass');
+                passInput.value = '';
+                passInput.type = 'password';
+                document.getElementById('loginPassEye').className = 'fa-solid fa-eye';
                 document.getElementById('loginStatus').innerText = '';
                 applyLocationProfile("");
                 
