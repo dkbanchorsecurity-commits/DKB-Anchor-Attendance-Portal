@@ -1,63 +1,56 @@
-const CACHE_NAME = 'dkb-guard-portal-v2';
+// --- SERVICE WORKER REGISTRATION & AUTO-UPDATE (SHARED WITH FCM) ---
+let swRegistrationPromise = null;
+let pendingReload = false;
 
-// Files required for the portal to load without an internet connection
-const STATIC_ASSETS = [
-  './',
-  './index.html',
-  './manifest.json',
-  './logo.png',
-  './logo-180.png',
-  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-  'https://actions.google.com/sounds/v1/alarms/alarm_clock.ogg'
-];
+const isGuardBusy = () => {
+    const hasUnsavedText = ['obsDesc', 'incDesc', 'broadSubject', 'broadBody']
+        .some(id => (document.getElementById(id)?.value || '').trim().length > 0);
+    const cameraActive = !!stream || !!document.getElementById('photo-data')?.value;
+    const readerOpen = document.getElementById('msg-reader')?.style.display === 'block';
+    return hasUnsavedText || cameraActive || readerOpen;
+};
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
-      .then(() => self.skipWaiting()) // Forces the waiting service worker to become the active one
-  );
-});
+const applyPendingUpdate = () => {
+    if (pendingReload && !isGuardBusy()) {
+        pendingReload = false;
+        window.location.reload();
+    }
+};
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => caches.delete(name)) // Clears out old versions when you update the portal
-      );
-    })
-  );
-  self.clients.claim(); // Takes immediate control of all open portal tabs
-});
+if ('serviceWorker' in navigator) {
+    let refreshing = false;
 
-self.addEventListener('fetch', (event) => {
-  // Ignore non-GET requests (like form submissions)
-  if (event.request.method !== 'GET') return;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        if (isGuardBusy()) {
+            pendingReload = true;
+            return;
+        }
+        refreshing = true;
+        window.location.reload();
+    });
 
-  // Bypass the service worker for Firebase APIs. 
-  // Your HTML already uses `persistentLocalCache` to handle Firestore offline data naturally.
-  if (
-    event.request.url.includes('firestore.googleapis.com') ||
-    event.request.url.includes('identitytoolkit.googleapis.com') ||
-    event.request.url.includes('fcmregistrations.googleapis.com')
-  ) {
-    return;
-  }
+    swRegistrationPromise = navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+            reg.update().catch(() => {});
 
-  // Network-First Strategy: Try to get the latest version from the web.
-  // If the guard is offline in a dead zone, fall back to the cached version.
-  event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
-        return caches.open(CACHE_NAME).then((cache) => {
-          cache.put(event.request, networkResponse.clone());
-          return networkResponse;
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    reg.update().catch(() => {});
+                    applyPendingUpdate();
+                }
+            });
+
+            setInterval(() => {
+                reg.update().catch(() => {});
+                applyPendingUpdate();
+            }, 5 * 60 * 1000);
+
+            return reg;
+        })
+        .catch((err) => {
+            console.error("Service Worker registration failed:", err);
+            return null;
         });
-      })
-      .catch(() => {
-        return caches.match(event.request);
-      })
-  );
-});
+}
