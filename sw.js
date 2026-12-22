@@ -46,13 +46,13 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // --- 2. PWA CACHING & AUTO-UPDATE ---
-const CACHE_NAME = 'dkb-guard-portal-v2';
+const CACHE_NAME = 'dkb-guard-portal-v3';
 const ASSETS = [
     './',
     './index.html',
     './manifest.json',
     './logo.png',
-    './logo-180.png'
+    './logo.png'
 ];
 
 self.addEventListener('install', (event) => {
