@@ -1,5 +1,5 @@
-importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/13.2.0/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/13.2.0/firebase-messaging-compat.js');
 
 // --- 1. FIREBASE CLOUD MESSAGING (BACKGROUND ALERTS) ---
 firebase.initializeApp({
@@ -21,7 +21,7 @@ messaging.onBackgroundMessage((payload) => {
         badge: "./logo.png",
         vibrate: [1000, 500, 1000, 500, 1000],
         requireInteraction: true,
-        data: { url: "./#messages" }
+        data: { url: "./guards.html#messages" }
     };
 
     return self.registration.showNotification(title, options);
@@ -29,7 +29,7 @@ messaging.onBackgroundMessage((payload) => {
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const targetUrl = event.notification.data?.url || './#messages';
+    const targetUrl = event.notification.data?.url || './guards.html#messages';
 
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
@@ -46,12 +46,11 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // --- 2. PWA CACHING & AUTO-UPDATE ---
-const CACHE_NAME = 'dkb-guard-portal-v3';
+const CACHE_NAME = 'dkb-guard-portal-v4';
 const ASSETS = [
     './',
-    './index.html',
+    './guards.html',
     './manifest.json',
-    './logo.png',
     './logo.png'
 ];
 
