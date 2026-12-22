@@ -1,6 +1,6 @@
 {
   "name": "DKB Anchor Security Guard Portal",
-  "short_name": "Guard Portal",
+  "short_name": "DKB Portal",
   "description": "Field operations and reporting portal for DKB Anchor Security Services Ltd.",
   "start_url": "./index.html",
   "display": "standalone",
@@ -9,7 +9,7 @@
   "orientation": "portrait",
   "icons": [
     {
-      "src": "logo-180.png",
+      "src": "logo.png",
       "sizes": "180x180",
       "type": "image/png"
     },
