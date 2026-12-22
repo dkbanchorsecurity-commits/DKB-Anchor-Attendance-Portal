@@ -489,8 +489,8 @@
 
                 await loadLocationProfile(user.uid);
                 window.loadMessages();
-                window.loadObservations(user.uid);
-                window.loadIncidents(user.uid);
+                window.loadObservations(currentLocationName);
+                window.loadIncidents(currentLocationName);
             } else {
                 document.getElementById('login-screen').style.display = 'block';
                 document.getElementById('main-portal').style.display = 'none';
@@ -781,7 +781,7 @@
             }
         };
 
-        // --- OBSERVATION & INCIDENT LISTENERS (LOCATION-FILTERED, CLIENT-SORTED) ---
+        // --- OBSERVATION & INCIDENT LISTENERS (SITE-FILTERED, CLIENT-SORTED) ---
         let cachedObservations = {};
         let cachedIncidents = {};
 
@@ -810,15 +810,20 @@
             container.appendChild(card);
         };
 
-        window.loadObservations = (locationUid) => {
-            if (obsUnsubscribe || !locationUid) return;
+        window.loadObservations = (siteName) => {
+            if (obsUnsubscribe) return;
+            const container = document.getElementById("obs-list-container");
+            if (!siteName) {
+                container.textContent = "Site profile not assigned. Contact HQ/Admin.";
+                return;
+            }
+
             obsUnsubscribe = onSnapshot(
                 query(
                     collection(firestore, "observations"),
-                    where("locationUid", "==", locationUid)
+                    where("site", "==", siteName)
                 ),
                 (snap) => {
-                    const container = document.getElementById("obs-list-container");
                     container.textContent = "";
                     cachedObservations = {};
 
@@ -848,20 +853,25 @@
                 },
                 (error) => {
                     console.error("Observation listener error:", error);
-                    document.getElementById("obs-list-container").textContent = "Unable to load observations. Check permissions.";
+                    container.textContent = "Unable to load observations. Check permissions.";
                 }
             );
         };
 
-        window.loadIncidents = (locationUid) => {
-            if (incUnsubscribe || !locationUid) return;
+        window.loadIncidents = (siteName) => {
+            if (incUnsubscribe) return;
+            const container = document.getElementById("inc-list-container");
+            if (!siteName) {
+                container.textContent = "Site profile not assigned. Contact HQ/Admin.";
+                return;
+            }
+
             incUnsubscribe = onSnapshot(
                 query(
                     collection(firestore, "incidents"),
-                    where("locationUid", "==", locationUid)
+                    where("location", "==", siteName)
                 ),
                 (snap) => {
-                    const container = document.getElementById("inc-list-container");
                     container.textContent = "";
                     cachedIncidents = {};
 
@@ -891,7 +901,7 @@
                 },
                 (error) => {
                     console.error("Incident listener error:", error);
-                    document.getElementById("inc-list-container").textContent = "Unable to load incidents. Check permissions.";
+                    container.textContent = "Unable to load incidents. Check permissions.";
                 }
             );
         };
