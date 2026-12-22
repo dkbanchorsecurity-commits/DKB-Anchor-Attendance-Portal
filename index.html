@@ -31,6 +31,7 @@
 
         input, textarea, select { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #E2E8F0; border-radius: 8px; font-size: 1rem; box-sizing: border-box; font-family: inherit; }
         input[id="guardId"], input[id="obsGuardId"], input[id="incGuardId"], input[id="broadSenderId"] { text-align: center; text-transform: uppercase; font-weight: bold; }
+        input[readonly] { background-color: #EDF2F7; color: #4A5568; font-weight: 600; cursor: not-allowed; }
 
         .btn { width: 100%; padding: 15px; font-size: 1.1rem; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; color: white; margin-bottom: 10px; transition: 0.2s; display: flex; justify-content: center; align-items: center; gap: 10px; touch-action: manipulation;}
         .btn-in { background-color: var(--success-green); }
@@ -95,7 +96,7 @@
                 <img id="portalLogoMain" src="logo.png" alt="DKB Anchor Logo" style="max-height: 42px; border-radius: 4px;">
                 <div>
                     <div style="font-weight: bold; font-size: 0.95rem; color: var(--primary-bg); line-height: 1.2;">DKB Anchor Security</div>
-                    <div style="font-size: 0.75rem; color: var(--accent-gold); font-weight: bold; letter-spacing: 0.5px;">GUARD PORTAL</div>
+                    <div id="portalSiteHeader" style="font-size: 0.75rem; color: var(--accent-gold); font-weight: bold; letter-spacing: 0.5px;">GUARD PORTAL</div>
                 </div>
             </div>
             <button onclick="logoutGuard()" style="background: none; border: none; color: var(--danger-red); font-weight: bold; cursor: pointer; padding: 5px;"><i class="fa-solid fa-right-from-bracket fa-lg"></i></button>
@@ -202,7 +203,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, onSnapshot, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, setDoc, onSnapshot, query, where, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
         import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
@@ -220,14 +221,103 @@
         const auth = getAuth(app);
         const messaging = getMessaging(app);
 
-        // --- SERVICE WORKER REGISTRATION (SHARED WITH FCM) ---
+        // --- CAMERA STATE (DECLARED EARLY FOR AUTO-UPDATE CHECK) ---
+        let stream = null;
+        let currentFacingMode = "environment";
+
+        // --- SERVICE WORKER REGISTRATION & SAFE AUTO-UPDATE (SHARED WITH FCM) ---
         let swRegistrationPromise = null;
+        let pendingReload = false;
+
+        const isGuardBusy = () => {
+            const hasUnsavedText = ['obsDesc', 'incDesc', 'broadSubject', 'broadBody']
+                .some(id => (document.getElementById(id)?.value || '').trim().length > 0);
+            const cameraActive = !!stream || !!document.getElementById('photo-data')?.value;
+            const readerOpen = document.getElementById('msg-reader')?.style.display === 'block';
+            return hasUnsavedText || cameraActive || readerOpen;
+        };
+
+        const applyPendingUpdate = () => {
+            if (pendingReload && !isGuardBusy()) {
+                pendingReload = false;
+                window.location.reload();
+            }
+        };
+
         if ('serviceWorker' in navigator) {
-            swRegistrationPromise = navigator.serviceWorker.register('./sw.js').catch((err) => {
-                console.error("Service Worker registration failed:", err);
-                return null;
+            let refreshing = false;
+
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (refreshing) return;
+                if (isGuardBusy()) {
+                    pendingReload = true;
+                    return;
+                }
+                refreshing = true;
+                window.location.reload();
             });
+
+            swRegistrationPromise = navigator.serviceWorker
+                .register('./sw.js', { updateViaCache: 'none' })
+                .then((reg) => {
+                    reg.update().catch(() => {});
+
+                    document.addEventListener('visibilitychange', () => {
+                        if (document.visibilityState === 'visible') {
+                            reg.update().catch(() => {});
+                            applyPendingUpdate();
+                        }
+                    });
+
+                    setInterval(() => {
+                        reg.update().catch(() => {});
+                        applyPendingUpdate();
+                    }, 5 * 60 * 1000);
+
+                    return reg;
+                })
+                .catch((err) => {
+                    console.error("Service Worker registration failed:", err);
+                    return null;
+                });
         }
+
+        // --- LOCATION PROFILE STATE ---
+        let currentLocationName = "";
+
+        const applyLocationProfile = (siteName) => {
+            currentLocationName = (siteName || "").trim();
+            const headerEl = document.getElementById('portalSiteHeader');
+            headerEl.textContent = currentLocationName
+                ? `GUARD PORTAL • ${currentLocationName.toUpperCase()}`
+                : "GUARD PORTAL";
+
+            ['obsSite', 'incLocation'].forEach(fieldId => {
+                const input = document.getElementById(fieldId);
+                if (!input) return;
+                if (currentLocationName) {
+                    input.value = currentLocationName;
+                    input.readOnly = true;
+                } else {
+                    input.value = "";
+                    input.readOnly = false;
+                }
+            });
+        };
+
+        const loadLocationProfile = async (uid) => {
+            try {
+                const snap = await getDoc(doc(firestore, "locations", uid));
+                if (snap.exists() && snap.data().siteName) {
+                    applyLocationProfile(snap.data().siteName);
+                } else {
+                    applyLocationProfile("");
+                }
+            } catch (error) {
+                console.error("Failed to load location profile:", error);
+                applyLocationProfile("");
+            }
+        };
 
         // --- IOS INSTALL PROMPT LOGIC ---
         const isIos = () => /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
@@ -386,7 +476,7 @@
 
         window.logoutGuard = async () => { await signOut(auth); };
 
-        onAuthStateChanged(auth, (user) => {
+        onAuthStateChanged(auth, async (user) => {
             if (user) {
                 document.getElementById('login-screen').style.display = 'none';
                 document.getElementById('main-portal').style.display = 'block';
@@ -396,6 +486,8 @@
                     const input = document.getElementById(id);
                     if(input) { input.readOnly = false; input.style.backgroundColor = ""; input.style.color = ""; }
                 });
+
+                await loadLocationProfile(user.uid);
                 window.loadMessages();
                 window.loadObservations(user.uid);
                 window.loadIncidents(user.uid);
@@ -404,6 +496,7 @@
                 document.getElementById('main-portal').style.display = 'none';
                 document.getElementById('loginPass').value = ''; 
                 document.getElementById('loginStatus').innerText = '';
+                applyLocationProfile("");
                 
                 if (messageUnsubscribe) { messageUnsubscribe(); messageUnsubscribe = null; }
                 if (obsUnsubscribe) { obsUnsubscribe(); obsUnsubscribe = null; }
@@ -424,7 +517,15 @@
             document.getElementById('start-camera-btn').style.display = "flex";
             document.getElementById('start-camera-btn').innerHTML = '<i class="fa-solid fa-camera"></i> Open Camera';
 
-            ['obsSite', 'obsDesc', 'incLocation', 'incDesc', 'broadSubject', 'broadBody'].forEach(id => document.getElementById(id).value = "");
+            ['obsDesc', 'incDesc', 'broadSubject', 'broadBody'].forEach(id => document.getElementById(id).value = "");
+            if (currentLocationName) {
+                document.getElementById('obsSite').value = currentLocationName;
+                document.getElementById('incLocation').value = currentLocationName;
+            } else {
+                document.getElementById('obsSite').value = "";
+                document.getElementById('incLocation').value = "";
+            }
+
             document.getElementById('incCategory').selectedIndex = 0;
             document.getElementById('broadRecipient').selectedIndex = 0;
 
@@ -436,11 +537,13 @@
                     setTimeout(() => { statusDiv.innerText = ""; }, 300);
                 }, 5000);
             }
+
+            if (pendingReload) {
+                setTimeout(applyPendingUpdate, 1500);
+            }
         };
 
         // --- CAMERA LOGIC ---
-        let stream = null; let currentFacingMode = "environment";
-
         window.startCamera = async () => {
             if (stream) stream.getTracks().forEach(t => t.stop());
             try {
@@ -587,7 +690,7 @@
             const statusDiv = document.getElementById('status-observation'); statusDiv.style.opacity = 1;
             const user = auth.currentUser;
             const guardId = document.getElementById('obsGuardId').value.trim().toUpperCase();
-            const site = document.getElementById('obsSite').value.trim();
+            const site = (currentLocationName || document.getElementById('obsSite').value).trim();
             const desc = document.getElementById('obsDesc').value.trim();
             const photo = document.getElementById('photo-data').value || null;
 
@@ -621,7 +724,7 @@
             const statusDiv = document.getElementById('status-incident'); statusDiv.style.opacity = 1;
             const user = auth.currentUser;
             const guardId = document.getElementById('incGuardId').value.trim().toUpperCase();
-            const locationName = document.getElementById('incLocation').value.trim();
+            const locationName = (currentLocationName || document.getElementById('incLocation').value).trim();
             const category = document.getElementById('incCategory').value;
             const desc = document.getElementById('incDesc').value.trim();
             const photo = document.getElementById('photo-data').value || null;
@@ -678,7 +781,7 @@
             }
         };
 
-        // --- OBSERVATION & INCIDENT LISTENERS (LOCATION-FILTERED) ---
+        // --- OBSERVATION & INCIDENT LISTENERS (LOCATION-FILTERED, CLIENT-SORTED) ---
         let cachedObservations = {};
         let cachedIncidents = {};
 
@@ -712,9 +815,7 @@
             obsUnsubscribe = onSnapshot(
                 query(
                     collection(firestore, "observations"),
-                    where("locationUid", "==", locationUid),
-                    orderBy("timestamp", "desc"),
-                    limit(30)
+                    where("locationUid", "==", locationUid)
                 ),
                 (snap) => {
                     const container = document.getElementById("obs-list-container");
@@ -726,14 +827,18 @@
                         return;
                     }
 
-                    snap.forEach(d => {
-                        const o = d.data();
-                        cachedObservations[d.id] = o;
+                    const items = snap.docs
+                        .map(d => ({ id: d.id, ...d.data() }))
+                        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                        .slice(0, 30);
+
+                    items.forEach(o => {
+                        cachedObservations[o.id] = o;
                         const timeLabel = o.timestamp ? new Date(o.timestamp).toLocaleString() : "";
                         renderLogCard(
                             container,
                             "observation",
-                            d.id,
+                            o.id,
                             o.site || "Unknown Site",
                             o.status || "Pending Review",
                             `${o.observer || "Guard"} • ${timeLabel}`,
@@ -743,7 +848,7 @@
                 },
                 (error) => {
                     console.error("Observation listener error:", error);
-                    document.getElementById("obs-list-container").textContent = "Unable to load observations. Check permissions or index.";
+                    document.getElementById("obs-list-container").textContent = "Unable to load observations. Check permissions.";
                 }
             );
         };
@@ -753,9 +858,7 @@
             incUnsubscribe = onSnapshot(
                 query(
                     collection(firestore, "incidents"),
-                    where("locationUid", "==", locationUid),
-                    orderBy("timestamp", "desc"),
-                    limit(30)
+                    where("locationUid", "==", locationUid)
                 ),
                 (snap) => {
                     const container = document.getElementById("inc-list-container");
@@ -767,14 +870,18 @@
                         return;
                     }
 
-                    snap.forEach(d => {
-                        const inc = d.data();
-                        cachedIncidents[d.id] = inc;
+                    const items = snap.docs
+                        .map(d => ({ id: d.id, ...d.data() }))
+                        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                        .slice(0, 30);
+
+                    items.forEach(inc => {
+                        cachedIncidents[inc.id] = inc;
                         const timeLabel = inc.timestamp ? new Date(inc.timestamp).toLocaleString() : "";
                         renderLogCard(
                             container,
                             "incident",
-                            d.id,
+                            inc.id,
                             `${inc.category || "Incident"} - ${inc.location || "Unknown Site"}`,
                             inc.status || "Pending",
                             `${inc.reporter || "Guard"} • ${timeLabel}`,
@@ -784,7 +891,7 @@
                 },
                 (error) => {
                     console.error("Incident listener error:", error);
-                    document.getElementById("inc-list-container").textContent = "Unable to load incidents. Check permissions or index.";
+                    document.getElementById("inc-list-container").textContent = "Unable to load incidents. Check permissions.";
                 }
             );
         };
